@@ -1,0 +1,31 @@
+name: Erase old releases
+
+on:
+  schedule:
+    - cron: '0 * * * *'   # hourly
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  erase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete releases older than 12 hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          now=$(date +%s)
+          gh release list --repo "${{ github.repository }}" --limit 100 --json tagName,createdAt \
+            | jq -c '.[]' | while read -r r; do
+              tag=$(echo "$r" | jq -r .tagName)
+              created=$(date -d "$(echo "$r" | jq -r .createdAt)" +%s)
+              age_h=$(( (now - created) / 3600 ))
+              if [ "$age_h" -ge 12 ]; then
+                echo "Deleting $tag (age ${age_h}h)"
+                gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag
+              else
+                echo "Keeping $tag (age ${age_h}h)"
+              fi
+            done
