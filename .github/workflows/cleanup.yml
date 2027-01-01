@@ -1,8 +1,8 @@
-name: Erase old releases
+name: Erase releases once the app grabs them
 
 on:
   schedule:
-    - cron: '0 * * * *'   # hourly
+    - cron: '*/5 * * * *'   # every 5 min (GitHub may delay scheduled runs)
   workflow_dispatch:
 
 permissions:
@@ -12,7 +12,7 @@ jobs:
   erase:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete releases older than 12 hours
+      - name: Delete a release once its APK has been downloaded (or after a 24h backstop)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -21,11 +21,15 @@ jobs:
             | jq -c '.[]' | while read -r r; do
               tag=$(echo "$r" | jq -r .tagName)
               created=$(date -d "$(echo "$r" | jq -r .createdAt)" +%s)
-              age_h=$(( (now - created) / 3600 ))
-              if [ "$age_h" -ge 12 ]; then
-                echo "Deleting $tag (age ${age_h}h)"
+              age_min=$(( (now - created) / 60 ))
+              dls=$(gh release view "$tag" --repo "${{ github.repository }}" --json assets \
+                    | jq '[.assets[].downloadCount] | add // 0')
+              # Clear it once the app has pulled it (with a 5-min grace so a slow/resumed
+              # download can finish), or after 24h as a hard backstop if it never got grabbed.
+              if { [ "$dls" -ge 1 ] && [ "$age_min" -ge 5 ]; } || [ "$age_min" -ge 1440 ]; then
+                echo "Deleting $tag (downloads=$dls, age ${age_min}m)"
                 gh release delete "$tag" --repo "${{ github.repository }}" --yes --cleanup-tag
               else
-                echo "Keeping $tag (age ${age_h}h)"
+                echo "Keeping $tag (downloads=$dls, age ${age_min}m)"
               fi
             done
